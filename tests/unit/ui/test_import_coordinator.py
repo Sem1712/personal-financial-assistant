@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID, uuid4
@@ -7,6 +9,13 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from personal_financial_assistant.classification import (
+    ClassificationOutcome,
+    DecisionProvider,
+    EvidenceSnapshot,
+    WorkRecord,
+)
+from personal_financial_assistant.infrastructure.settings import Settings
 from personal_financial_assistant.ingestion.service import (
     AccountMismatch,
     ImportInProgress,
@@ -86,6 +95,62 @@ async def test_ui_run_id_is_passed_as_evaluation_correlation(
 
 
 @pytest.mark.asyncio
+async def test_ui_owns_configured_provider_for_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, _connection = storage()
+    closed = asyncio.Event()
+    called = asyncio.Event()
+
+    class Provider:
+        async def decide(self, evidence: EvidenceSnapshot) -> object:
+            return {}
+
+    provider = Provider()
+    expected_provider = provider
+
+    @asynccontextmanager
+    async def local_provider(
+        _settings: Settings,
+    ) -> AsyncGenerator[DecisionProvider | None]:
+        try:
+            yield provider
+        finally:
+            closed.set()
+
+    async def ingest(
+        _directory: Path,
+        _connection: AsyncConnection,
+        *,
+        worker: WorkbookWorker,
+        import_correlation_id: UUID,
+        provider: DecisionProvider,
+    ) -> ImportResult:
+        assert provider is expected_provider
+        called.set()
+        return ImportResult(1, 1, 0, 0, 0, 0, 0, 0)
+
+    monkeypatch.setattr(module, "local_decision_provider", local_provider)
+    monkeypatch.setattr(module, "WorkbookWorker", ReapedWorker)
+    monkeypatch.setattr(module, "ingest_xlsx", ingest)
+    monkeypatch.setattr(ImportCoordinator, "_watch_lock", quiet_monitor)
+    settings = Settings.model_validate(
+        {
+            "database_url": "postgresql+asyncpg://user:password@localhost/db",
+            "lmstudio_model": "synthetic",
+        }
+    )
+    coordinator = ImportCoordinator(engine, settings=settings)
+    monkeypatch.setattr(coordinator, "_persist", AsyncMock())
+    try:
+        await coordinator.start(tmp_path)
+        await asyncio.wait_for(called.wait(), 1)
+        await asyncio.wait_for(closed.wait(), 1)
+    finally:
+        await coordinator.close()
+
+
+@pytest.mark.asyncio
 async def test_evaluation_summary_remains_readable_while_new_start_is_pending(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -111,6 +176,46 @@ async def test_evaluation_summary_remains_readable_while_new_start_is_pending(
     finally:
         release.set()
         await task
+
+
+@pytest.mark.asyncio
+async def test_classification_summary_exposes_only_aggregate_statuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, _connection = storage()
+    run_id = uuid4()
+    records = (
+        WorkRecord(
+            uuid4(),
+            71321,
+            "new_import",
+            "failed",
+            run_id,
+            None,
+            None,
+            "provider_failure",
+            ClassificationOutcome("failed", reason="private payload"),
+            (),
+        ),
+        WorkRecord(
+            uuid4(),
+            71322,
+            "new_import",
+            "awaiting_rules",
+            run_id,
+            None,
+            None,
+            None,
+            None,
+            (),
+        ),
+    )
+    monkeypatch.setattr(
+        module, "inspect_classification_work", AsyncMock(return_value=records)
+    )
+    summary = await ImportCoordinator(engine).classification_summary(run_id)
+    assert summary == {"failed": 1, "pending": 1}
+    assert "private" not in repr(summary) and "71321" not in repr(summary)
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from personal_financial_assistant.infrastructure.database import create_engine
 from personal_financial_assistant.infrastructure.settings import (
     SettingsError,
-    load_settings,
+)
+from personal_financial_assistant.infrastructure.settings import (
+    load_database_settings as load_settings,
 )
 
 from .errors import StorageUnavailable, register_error_handlers
@@ -33,6 +35,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Own the shared engine for the lifetime of the UI process."""
     engine: AsyncEngine | None = None
+    settings = None
     try:
         settings = await load_settings()
     except SettingsError:
@@ -40,7 +43,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     else:
         engine = create_engine(settings)
     app.state.engine = engine
-    coordinator = ImportCoordinator(engine) if engine is not None else None
+    coordinator = (
+        ImportCoordinator(engine, settings=settings) if engine is not None else None
+    )
     app.state.coordinator = coordinator
     if coordinator is not None:
         coordinator.maintain()

@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from personal_financial_assistant.infrastructure.models import Base
-from personal_financial_assistant.infrastructure.settings import Settings, SettingsError
+from personal_financial_assistant.infrastructure.settings import (
+    DatabaseSettings,
+    SettingsError,
+)
 
 config = context.config
 target_metadata = Base.metadata
@@ -16,7 +19,7 @@ target_metadata = Base.metadata
 
 def database_url() -> str:
     try:
-        return Settings.model_validate({}).database_url.get_secret_value()
+        return DatabaseSettings.model_validate({}).database_url.get_secret_value()
     except ValueError:
         raise SettingsError("Invalid or missing settings: database_url") from None
 

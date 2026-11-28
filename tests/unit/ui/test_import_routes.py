@@ -30,6 +30,7 @@ class Coordinator:
         self.run: UIImportRun | None = None
         self.tracked: UIImportRun | None = None
         self.evaluation: EvaluationSummary | None = None
+        self.classification: dict[str, int] | None = None
 
     async def start(self, directory: Path, *, run_id: UUID | None = None) -> UUID:
         if self.error is not None:
@@ -59,6 +60,10 @@ class Coordinator:
     async def evaluation_summary(self, run_id: UUID) -> EvaluationSummary | None:
         assert run_id == RUN_ID
         return self.evaluation
+
+    async def classification_summary(self, run_id: UUID) -> dict[str, int] | None:
+        assert run_id == RUN_ID
+        return self.classification
 
 
 @pytest_asyncio.fixture

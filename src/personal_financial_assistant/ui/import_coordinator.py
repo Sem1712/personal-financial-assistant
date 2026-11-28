@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,11 +13,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from personal_financial_assistant.classification import (
+    inspect_classification_work,
+)
+from personal_financial_assistant.classification.lmstudio import local_decision_provider
 from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionBusy,
     PinnedConnectionLost,
 )
 from personal_financial_assistant.infrastructure.models import UIImportRun
+from personal_financial_assistant.infrastructure.settings import DatabaseSettings
 from personal_financial_assistant.ingestion.service import (
     AccountMismatch,
     ImportInProgress,
@@ -43,6 +49,7 @@ logger = logging.getLogger(__name__)
 LOCK_KEY = 7718258
 SHUTDOWN_GRACE = 5.0
 LOCK_CHECK_INTERVAL = 2.0
+STATUS_START_GRACE = 1.0
 
 
 class ImportConflict(Exception):
@@ -64,8 +71,11 @@ class ImportNotStarted(CoordinatorUnavailable):
 class ImportCoordinator:
     """Own at most one task and the database connection holding its UI lock."""
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(
+        self, engine: AsyncEngine, *, settings: DatabaseSettings | None = None
+    ) -> None:
         self._engine = engine
+        self._settings = settings
         self._gate = asyncio.Lock()
         self._connection: AsyncConnection | None = None
         self._backend_pid: int | None = None
@@ -259,6 +269,8 @@ class ImportCoordinator:
         self, run_id: UUID
     ) -> tuple[UIImportRun | None, UIImportRun | None]:
         """Read a requested run and the latest run in the same database snapshot."""
+        if self._pending_starts and not self._blocked:
+            await asyncio.wait(tuple(self._pending_starts), timeout=STATUS_START_GRACE)
         if self._blocked or self._pending_starts:
             raise CoordinatorUnavailable
         latest = aliased(UIImportRun)
@@ -304,6 +316,27 @@ class ImportCoordinator:
             failed=failed,
             pending=pending,
         )
+
+    async def classification_summary(self, run_id: UUID) -> dict[str, int] | None:
+        """Return only sanitized aggregate states from durable classification work."""
+        try:
+            records = await inspect_classification_work(
+                self._engine, import_correlation_id=run_id
+            )
+        except (
+            RulesStorageError,
+            RulesCommitUnknown,
+            PinnedConnectionBusy,
+            PinnedConnectionLost,
+        ):
+            raise CoordinatorUnavailable from None
+        if not records:
+            return None
+        counts: dict[str, int] = {}
+        for record in records:
+            status = record.outcome.disposition if record.outcome else "pending"
+            counts[status] = counts.get(status, 0) + 1
+        return counts
 
     async def _persist(
         self,
@@ -356,9 +389,29 @@ class ImportCoordinator:
         cancelled = False
         try:
             try:
-                result = await ingest_xlsx(
-                    directory, connection, worker=worker, import_correlation_id=run_id
-                )
+                async with AsyncExitStack() as stack:
+                    provider = (
+                        await stack.enter_async_context(
+                            local_decision_provider(self._settings)
+                        )
+                        if self._settings is not None
+                        else None
+                    )
+                    if provider is None:
+                        result = await ingest_xlsx(
+                            directory,
+                            connection,
+                            worker=worker,
+                            import_correlation_id=run_id,
+                        )
+                    else:
+                        result = await ingest_xlsx(
+                            directory,
+                            connection,
+                            worker=worker,
+                            import_correlation_id=run_id,
+                            provider=provider,
+                        )
                 state = "no_files" if result.files_seen == 0 else "succeeded"
             except asyncio.CancelledError:
                 cancelled = True

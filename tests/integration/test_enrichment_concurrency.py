@@ -153,7 +153,8 @@ async def wait_for_lock_waiters(engine: AsyncEngine, count: int) -> None:
                 waiting = await conn.scalar(
                     text(
                         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                        "AND wait_event_type = 'Lock' AND query LIKE '%FOR UPDATE%'"
+                        "AND wait_event_type = 'Lock' AND "
+                        "(query LIKE '%FOR UPDATE%' OR query LIKE '%pg_advisory_xact_lock%')"
                     )
                 )
             if waiting is not None and waiting >= count:

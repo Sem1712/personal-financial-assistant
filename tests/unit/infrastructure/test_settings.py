@@ -5,6 +5,7 @@ import pytest
 from personal_financial_assistant.infrastructure.settings import (
     Settings,
     SettingsError,
+    load_database_settings,
     load_settings,
 )
 
@@ -65,3 +66,18 @@ async def test_invalid_settings_are_redacted(
     assert "database_url" in str(error.value)
     assert value not in str(error.value)
     assert Settings.model_fields["database_url"].annotation is not None
+
+
+@pytest.mark.asyncio
+async def test_invalid_model_configuration_does_not_block_database_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PFA_DATABASE_URL", "postgresql+asyncpg://localhost/db")
+    monkeypatch.setenv(
+        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
+    )
+    database = await load_database_settings()
+    assert database.database_url.get_secret_value().endswith("/db")
+    with pytest.raises(SettingsError, match="lmstudio_url"):
+        await load_settings()

@@ -30,12 +30,26 @@ def test_upgrade_preserves_existing_schema(
     command.upgrade(Config("alembic.ini"), "head")
     assert (
         asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))
-        == "0008_outcome_explanations"
+        == "0009_ai_classification"
     )
     if existing:
         assert (
             asyncio.run(execute(postgres_url, "SELECT value FROM existing_data")) == 42
         )
+
+
+def test_upgrade_ignores_invalid_model_configuration(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PFA_DATABASE_URL", postgres_url)
+    monkeypatch.setenv(
+        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
+    )
+    command.upgrade(Config("alembic.ini"), "head")
+    assert (
+        asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))
+        == "0009_ai_classification"
+    )
 
 
 def test_upgrade_preserves_supported_schema_data(
@@ -137,7 +151,7 @@ def test_ui_import_run_migration(
     command.upgrade(config, "head")
     assert (
         asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))
-        == "0008_outcome_explanations"
+        == "0009_ai_classification"
     )
     assert (
         asyncio.run(
@@ -395,7 +409,7 @@ def test_merchant_rules_migration_preserves_prior_data(
     command.upgrade(config, "head")
     assert (
         asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))
-        == "0008_outcome_explanations"
+        == "0009_ai_classification"
     )
     assert (
         asyncio.run(execute(postgres_url, "SELECT count(*) FROM rule_evaluation_work"))
@@ -471,7 +485,7 @@ def test_merchant_rules_downgrade_preserves_occurrence_data(
         command.downgrade(config, "0006_category_whitespace")
     assert (
         asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))
-        == "0008_outcome_explanations"
+        == "0009_ai_classification"
     )
 
 
@@ -517,3 +531,164 @@ def test_explanation_migration_preserves_legacy_outcomes_and_guards_downgrade(
         )
         == "no_match"
     )
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_ai_classification_migration(
+    postgres_url: str, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    monkeypatch.setenv("PFA_DATABASE_URL", postgres_url)
+    config = Config("alembic.ini")
+    if existing:
+        command.upgrade(config, "0008_outcome_explanations")
+        for statement in (
+            "INSERT INTO selected_account (id, account_reference) VALUES (1, 'synthetic')",
+            (
+                "INSERT INTO transaction_occurrence (id, account_id, transaction_date, "
+                "amount_minor, currency, booking_status, reconciliation_state) "
+                "VALUES (1, 1, '2025-01-01', -100, 'EUR', 'booked', 'confirmed')"
+            ),
+            (
+                "INSERT INTO source_file (sha256, transaction_row_count, account_id) "
+                "VALUES (repeat('a',64), 1, 1)"
+            ),
+            (
+                "INSERT INTO transaction_observation "
+                "(id, source_file_sha256, sheet_index, row_number, account_id, "
+                "transaction_date, amount_minor, currency, operation, booking_status, "
+                "candidate_key, occurrence_ordinal) VALUES "
+                "(1, repeat('a',64), 0, 1, 1, '2025-01-01', -100, 'EUR', "
+                "'synthetic merchant', 'booked', repeat('b',64), 1)"
+            ),
+            "INSERT INTO occurrence_observation VALUES (1, 1)",
+            "INSERT INTO merchant (id, canonical_name) VALUES (1, 'synthetic merchant')",
+            (
+                "INSERT INTO classification_preference "
+                "(id, match_kind, merchant_id, category, origin) "
+                "VALUES (1, 'merchant', 1, 'groceries', 'user')"
+            ),
+            (
+                "INSERT INTO transaction_classification (occurrence_id, dimension, "
+                "value, status, source) VALUES (1, 'category', 'groceries', 'confirmed', 'user')"
+            ),
+            (
+                "INSERT INTO rule_evaluation_work (occurrence_id, import_correlation_id, state) "
+                "VALUES (1, '00000000-0000-0000-0000-000000000001', 'pending')"
+            ),
+        ):
+            asyncio.run(execute(postgres_url, statement))
+
+    command.upgrade(config, "head")
+    assert asyncio.run(
+        execute(
+            postgres_url, "SELECT to_regclass('ai_classification_work') IS NOT NULL"
+        )
+    )
+    assert asyncio.run(
+        execute(
+            postgres_url, "SELECT to_regclass('ai_classification_attempt') IS NOT NULL"
+        )
+    )
+    if existing:
+        assert asyncio.run(
+            execute(
+                postgres_url,
+                "SELECT value = 'groceries' FROM transaction_classification WHERE occurrence_id = 1",
+            )
+        )
+        assert asyncio.run(
+            execute(postgres_url, "SELECT state = 'pending' FROM rule_evaluation_work")
+        )
+        assert asyncio.run(
+            execute(
+                postgres_url,
+                "SELECT operation = 'synthetic merchant' FROM transaction_observation",
+            )
+        )
+        assert asyncio.run(
+            execute(
+                postgres_url,
+                "SELECT canonical_name = 'synthetic merchant' FROM merchant",
+            )
+        )
+        assert asyncio.run(
+            execute(
+                postgres_url,
+                "SELECT category = 'groceries' FROM classification_preference",
+            )
+        )
+        asyncio.run(
+            execute(
+                postgres_url,
+                "INSERT INTO ai_classification_work "
+                "(id, occurrence_id, origin, import_correlation_id, state) VALUES "
+                "('00000000-0000-0000-0000-000000000002', 1, 'new_import', "
+                "'00000000-0000-0000-0000-000000000001', 'awaiting_rules')",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            asyncio.run(
+                execute(
+                    postgres_url,
+                    "INSERT INTO ai_classification_work "
+                    "(id, occurrence_id, origin, import_correlation_id, state) VALUES "
+                    "('00000000-0000-0000-0000-000000000003', 1, 'new_import', "
+                    "'00000000-0000-0000-0000-000000000001', 'awaiting_rules')",
+                )
+            )
+        with pytest.raises(IntegrityError):
+            asyncio.run(
+                execute(
+                    postgres_url,
+                    "INSERT INTO ai_classification_work "
+                    "(id, occurrence_id, origin, request_id, state) VALUES "
+                    "('00000000-0000-0000-0000-000000000004', 1, 'explicit', "
+                    "'00000000-0000-0000-0000-000000000001', 'invalid')",
+                )
+            )
+        asyncio.run(
+            execute(
+                postgres_url,
+                "INSERT INTO ai_classification_work "
+                "(id, occurrence_id, origin, request_id, state) VALUES "
+                "('00000000-0000-0000-0000-000000000004', 1, 'explicit', "
+                "'00000000-0000-0000-0000-000000000001', 'ready')",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            asyncio.run(
+                execute(
+                    postgres_url,
+                    "INSERT INTO ai_classification_work "
+                    "(id, occurrence_id, origin, request_id, state) VALUES "
+                    "('00000000-0000-0000-0000-000000000007', 1, 'explicit', "
+                    "'00000000-0000-0000-0000-000000000001', 'ready')",
+                )
+            )
+        with pytest.raises(IntegrityError):
+            asyncio.run(
+                execute(
+                    postgres_url,
+                    "INSERT INTO ai_classification_attempt "
+                    "(id, work_id, occurrence_id, lease_token, lease_expires_at, confidence) VALUES "
+                    "('00000000-0000-0000-0000-000000000005', "
+                    "'00000000-0000-0000-0000-000000000002', 1, "
+                    "'00000000-0000-0000-0000-000000000006', now(), 90.001)",
+                )
+            )
+        with pytest.raises(IntegrityError):
+            asyncio.run(
+                execute(
+                    postgres_url,
+                    "INSERT INTO ai_classification_attempt "
+                    "(id, work_id, occurrence_id, lease_token, lease_expires_at, "
+                    "finished_at, disposition) VALUES "
+                    "('00000000-0000-0000-0000-000000000005', "
+                    "'00000000-0000-0000-0000-000000000002', 1, "
+                    "'00000000-0000-0000-0000-000000000006', now(), now(), 'confirmed')",
+                )
+            )
+        with pytest.raises(RuntimeError, match="classification"):
+            command.downgrade(config, "0008_outcome_explanations")
+    else:
+        command.downgrade(config, "0008_outcome_explanations")

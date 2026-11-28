@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncEngine,
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from .settings import Settings
+from .settings import DatabaseSettings
 
 
 class PinnedConnectionLost(Exception):
@@ -22,7 +23,20 @@ class PinnedConnectionBusy(Exception):
     """The owner must finish its transaction before starting a new one."""
 
 
-def create_engine(settings: Settings) -> AsyncEngine:
+async def coordinate_writes(session: AsyncSession) -> None:
+    """Acquire the transaction-scoped evidence write lock before domain locks."""
+    await session.execute(
+        text(
+            "SELECT set_config('lock_timeout', "
+            "CASE WHEN setting::integer = 0 OR setting::integer > 5000 "
+            "THEN '5s' ELSE current_setting('lock_timeout') END, true) "
+            "FROM pg_settings WHERE name = 'lock_timeout'"
+        )
+    )
+    await session.execute(text("SELECT pg_advisory_xact_lock(7718259)"))
+
+
+def create_engine(settings: DatabaseSettings) -> AsyncEngine:
     """Create an engine; callers must dispose it after use."""
     return create_async_engine(
         settings.database_url.get_secret_value(),
@@ -32,7 +46,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
 
 
 @asynccontextmanager
-async def engine_scope(settings: Settings) -> AsyncGenerator[AsyncEngine]:
+async def engine_scope(settings: DatabaseSettings) -> AsyncGenerator[AsyncEngine]:
     """Dispose pooled connections when the owning workflow ends."""
     engine = create_engine(settings)
     try:

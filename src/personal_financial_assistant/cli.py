@@ -12,10 +12,13 @@ from asyncpg import InterfaceError, PostgresError
 from pydantic import BaseModel, ValidationError, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
+from personal_financial_assistant.classification.lmstudio import local_decision_provider
 from personal_financial_assistant.infrastructure.database import engine_scope
 from personal_financial_assistant.infrastructure.settings import (
     SettingsError,
-    load_settings,
+)
+from personal_financial_assistant.infrastructure.settings import (
+    load_database_settings as load_settings,
 )
 from personal_financial_assistant.ingestion.service import IngestionError, ingest_xlsx
 from personal_financial_assistant.ingestion.xlsx_reader import (
@@ -96,8 +99,13 @@ async def run(arguments: Sequence[str]) -> int:
             )
             return 0
         settings = await load_settings()
-        async with engine_scope(settings) as engine:
-            result = await ingest_xlsx(params.input_dir, engine, snapshots=snapshots)
+        async with (
+            engine_scope(settings) as engine,
+            local_decision_provider(settings) as provider,
+        ):
+            result = await ingest_xlsx(
+                params.input_dir, engine, snapshots=snapshots, provider=provider
+            )
         print(
             f"Files seen: {result.files_seen}; processed: {result.files_processed}; "
             f"unchanged: {result.files_unchanged}; rows read: {result.rows_read}; "
@@ -113,6 +121,17 @@ async def run(arguments: Sequence[str]) -> int:
                 f"failed: {evaluation.failed}; pending: {evaluation.pending}; "
                 f"unknown: {evaluation.unknown}. Inspect work before retrying.",
                 file=sys.stderr,
+            )
+        if result.classification.items:
+            counts: dict[str, int] = {}
+            for item in result.classification.items:
+                counts[item.status] = counts.get(item.status, 0) + 1
+            print(
+                "Classification: "
+                + "; ".join(
+                    f"{status}: {count}" for status, count in sorted(counts.items())
+                )
+                + ". Inspect work before retrying incomplete results."
             )
         return 0
     except (ParameterError, SettingsError, WorkbookError, IngestionError) as exc:

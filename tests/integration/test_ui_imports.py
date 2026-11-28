@@ -756,3 +756,65 @@ async def test_http_import_returns_persisted_counts_without_path(
         assert isinstance(run["evaluation"], dict)
         assert run["evaluation"]["completed"] == 1
         assert run["evaluation"]["failed"] == run["evaluation"]["pending"] == 0
+        assert run["classification"] == {"failed": 1}
+
+
+@pytest.mark.asyncio
+async def test_status_waits_briefly_for_inflight_start(
+    migrated_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = create_async_engine(migrated_url)
+    coordinator = ImportCoordinator(engine)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_start(_directory: Path, run_id: UUID) -> UUID:
+        entered.set()
+        await release.wait()
+        return run_id
+
+    monkeypatch.setattr(coordinator, "_start", delayed_start)
+    start = asyncio.create_task(coordinator.start(Path(".")))
+    status: asyncio.Task[tuple[UIImportRun | None, UIImportRun | None]] | None = None
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        status = asyncio.create_task(coordinator.status(uuid4()))
+        await asyncio.sleep(0.05)
+        assert not status.done()
+        release.set()
+        await start
+        assert await status == (None, None)
+    finally:
+        release.set()
+        await start
+        if status is not None:
+            await status
+        await coordinator.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_status_reports_unavailable_when_start_does_not_finish(
+    migrated_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = create_async_engine(migrated_url)
+    coordinator = ImportCoordinator(engine)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_start(_directory: Path, run_id: UUID) -> UUID:
+        entered.set()
+        await release.wait()
+        return run_id
+
+    monkeypatch.setattr(coordinator, "_start", delayed_start)
+    monkeypatch.setattr(coordinator_module, "STATUS_START_GRACE", 0.02)
+    start = asyncio.create_task(coordinator.start(Path(".")))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        with pytest.raises(CoordinatorUnavailable):
+            await coordinator.status(uuid4())
+        assert not start.done()
+    finally:
+        release.set()
+        await start
+        await coordinator.close()
+        await engine.dispose()

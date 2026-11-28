@@ -92,7 +92,12 @@ async def _serialize_with_evaluation(
         if run is not None and run.state == "succeeded"
         else None
     )
-    return _serialize_run(run, summary)
+    rendered = _serialize_run(run, summary)
+    if run is not None and run.state == "succeeded" and rendered is not None:
+        classification = await coordinator.classification_summary(run.id)
+        if classification is not None:
+            rendered["classification"] = classification
+    return rendered
 
 
 def _serialize_run(

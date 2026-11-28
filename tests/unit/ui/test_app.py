@@ -54,6 +54,21 @@ async def test_lifespan_owns_and_disposes_engine(
 
 
 @pytest.mark.asyncio
+async def test_invalid_model_settings_do_not_disable_ui_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PFA_DATABASE_URL", "postgresql+asyncpg://localhost/test")
+    monkeypatch.setenv(
+        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
+    )
+    engine = AsyncMock(spec=AsyncEngine)
+    monkeypatch.setattr(ui_app, "create_engine", Mock(return_value=engine))
+    app = ui_app.create_app()
+    async with app.router.lifespan_context(app):
+        assert app.state.engine is engine
+
+
+@pytest.mark.asyncio
 async def test_missing_settings_keeps_shell_available_and_storage_explicit(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

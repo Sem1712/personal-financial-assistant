@@ -234,6 +234,25 @@ def test_completed_import_warns_about_incomplete_rule_evaluation(
     expect(page.get_by_role("button", name="Start import")).to_be_enabled()
 
 
+def test_completed_import_shows_classification_statuses(
+    page: Page, local_app: LocalApp
+) -> None:
+    local_app.run = import_run("succeeded")
+    local_app.run["classification"] = {
+        "confirmed": 1,
+        "review_required": 2,
+        "failed": 1,
+    }
+    page.goto("http://127.0.0.1:8765/")
+    page.get_by_role("button", name="Import", exact=True).click()
+    expect(
+        page.get_by_text(
+            "Classification: confirmed 1, review required 2, failed 1.", exact=False
+        )
+    ).to_be_visible()
+    expect(page.get_by_role("button", name="Start import")).to_be_enabled()
+
+
 @pytest.mark.parametrize(
     ("state", "message"),
     [

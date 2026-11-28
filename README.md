@@ -4,7 +4,8 @@ A planned local-first assistant for understanding bank transactions, assessing f
 responsibility, and exploring whether to make a purchase outright or in installments.
 
 **Status:** On-demand Intesa Sanpaolo XLSX ingestion and local transaction browsing are
-available. Chat, reports, analytics, purchase guidance, and model integration are not implemented.
+available, with local model-assisted transaction classification. Chat, reports, analytics,
+and purchase guidance are not implemented.
 
 ## Planned workflow
 
@@ -29,7 +30,7 @@ or credit commitments. Financial data and model prompts containing it are intend
 - Ruff for linting and formatting, Pyright in strict mode for type checking, and pytest with
   testcontainers for unit and integration testing.
 
-Database, ingestion, and testing dependencies are installed; model integration remains planned.
+Database, ingestion, local model, and testing dependencies are installed.
 
 ## Getting started
 
@@ -62,8 +63,8 @@ Details also show independent transaction type, category, and budget treatment, 
 with its status, source, and optional confidence. Bank-suggested categories remain
 separate original evidence. User annotations and user/AI explanations appear separately;
 missing information is explicit. Excluded treatment indicates intended future budget
-exclusion, not a calculated budget. These fields are read-only in the UI: no classifier,
-editing interface, or budget calculation is provided.
+exclusion, not a calculated budget. These fields are read-only in the UI: no editing
+interface or budget calculation is provided.
 
 Other local Python components can use the async `transactions.update_enrichment` boundary
 with an `EnrichmentUpdate` patch. Omitted fields are unchanged and null clears a field;
@@ -94,10 +95,45 @@ are not automatically reclassified on overlapping imports. Each import returns a
 correlation ID and an evaluation summary. Incomplete evaluation produces a sanitized
 warning without undoing the import.
 
+### Local AI classification
+
+Load a model in LM Studio, start its local server, and set `PFA_LMSTUDIO_MODEL` in
+`.env` or the environment. `PFA_LMSTUDIO_URL` defaults to
+`http://127.0.0.1:1234/v1/chat/completions` and accepts only literal loopback HTTP
+addresses with an explicit port. Imports first commit, then evaluate rules and classify
+new occurrences sequentially; model calls can delay the import result. If no model is
+configured or the service fails, the import still succeeds and classification work
+reports a retryable failure. Invalid model configuration is recorded for each affected
+occurrence without preventing database access, migrations, or imports; inspect the
+sanitized failure code and correct the model settings before retrying.
+
+The application validates model responses before writing. Confidence at least 90 is
+confirmed, 70 to less than 90 is provisional, and below 70 requires clarification.
+Conflicting evidence requires review; clarification and review do not overwrite existing
+classifications. Review and clarification results are available through the service
+boundary only, not UI controls. Original observations and already-populated dimensions
+are preserved.
+
+Use `classification.inspect_classification_work` with an import correlation ID, request
+ID, or occurrence IDs to inspect local work and each attempt's outcome. For incomplete work, inspect first and
+call `classification.retry_classification_work` with the work IDs and an owned
+`DecisionProvider`. Retry first finishes pending deterministic work; a running attempt
+is recoverable only after its lease expires. The original evidence for a recovered
+expired attempt is unavailable and exposed as `None`; the new attempt uses current
+evidence. Late responses report their original attempt's recorded outcome, or `unknown`
+when it cannot be read, without applying obsolete decisions. Unknown commit outcomes must be inspected
+before retrying. If storage cannot be read, retry returns unknown per work ID with no
+occurrence ID; inspect the work once storage is available. Outcomes and evidence can
+contain financial data and must not be logged.
+`classification.classify_selected` accepts explicit occurrence IDs and a stable request
+UUID. Trusted code injecting another provider is responsible for keeping financial data
+local; changing providers requires review against the project constitution.
+
 Use `rules.inspect_work` to inspect durable pending, failed and completed evaluations,
 optionally by correlation ID or occurrence IDs. `rules.retry_work` explicitly retries
 selected pending or failed items; it checks durable state before retrying an unknown
-commit. `rules.reapply_selected` evaluates only the selected occurrences. Both accept
+commit but does not advance AI work. To retry both stages, use
+`classification.retry_classification_work`. `rules.reapply_selected` evaluates only the selected occurrences. Both accept
 up to 500 distinct occurrence IDs and report individual outcomes. Cancellation during
 a commit raises `rules.RulesCommitCancelled`; inspect current state before retrying
 because the commit outcome is unknown. A pinned database
@@ -208,8 +244,8 @@ the source observations retain their reported statuses. These records describe t
 exports, not a live bank balance.
 
 The database and integration tests require Docker with a running daemon.
-Model-assisted features will require LM Studio with a model loaded and its local API server
-running.
+Local AI classification requires LM Studio with a model loaded and its local API server
+running; ordinary tests use controlled responses.
 
 ## Development commands
 

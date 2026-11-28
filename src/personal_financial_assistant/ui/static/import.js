@@ -15,6 +15,7 @@ const COUNT_LABELS = [
   ["unresolved_observations", "Unresolved observations"],
 ];
 const EVALUATION_KEYS = ["attempted", "completed", "failed", "pending", "unknown"];
+const CLASSIFICATION_KEYS = ["confirmed", "provisional", "clarification_required", "review_required", "rejected", "failed", "not_eligible", "pending", "unknown"];
 
 function validRun(run) {
   if (run === null) return true;
@@ -25,6 +26,8 @@ function validRun(run) {
   if (typeof run.started_at !== "string") return false;
   if (run.evaluation !== undefined && (!run.evaluation || typeof run.evaluation !== "object" ||
     !EVALUATION_KEYS.every((key) => Number.isSafeInteger(run.evaluation[key]) && run.evaluation[key] >= 0))) return false;
+  if (run.classification !== undefined && (!run.classification || typeof run.classification !== "object" ||
+    !Object.entries(run.classification).every(([key, value]) => CLASSIFICATION_KEYS.includes(key) && Number.isSafeInteger(value) && value >= 0))) return false;
   if (run.state === "running") return run.finished_at === null;
   if (typeof run.finished_at !== "string") return false;
   if (run.state === "succeeded" || run.state === "no_files") {
@@ -141,7 +144,12 @@ export function createImportView({ request, HttpError, setLocked, showImport }) 
     return `Rule evaluation incomplete: failed ${evaluation.failed}, pending ${evaluation.pending}, unknown ${evaluation.unknown}. Inspect work before retrying.`;
   }
 
-  function renderCounts(values, evaluation = null) {
+  function classificationNotice(classification) {
+    if (!classification) return null;
+    return `Classification: ${Object.entries(classification).map(([key, value]) => `${key.replaceAll("_", " ")} ${value}`).join(", ")}. Inspect work before retrying incomplete results.`;
+  }
+
+  function renderCounts(values, evaluation = null, classification = null) {
     counts.replaceChildren();
     if (!values) return;
     for (const [key, label] of COUNT_LABELS) {
@@ -162,6 +170,12 @@ export function createImportView({ request, HttpError, setLocked, showImport }) 
       item.textContent = warning;
       item.className = "status-message count-warning";
       item.dataset.kind = "unknown";
+      counts.append(item);
+    }
+    const notice = classificationNotice(classification);
+    if (notice) {
+      const item = document.createElement("li");
+      item.textContent = notice;
       counts.append(item);
     }
   }
@@ -236,6 +250,12 @@ export function createImportView({ request, HttpError, setLocked, showImport }) 
           explanation.textContent = warning;
           details.append(explanation);
         }
+        const notice = classificationNotice(run.classification);
+        if (notice) {
+          const explanation = document.createElement("li");
+          explanation.textContent = notice;
+          details.append(explanation);
+        }
         item.append(details);
       }
       outcomes.append(item);
@@ -282,7 +302,7 @@ export function createImportView({ request, HttpError, setLocked, showImport }) 
     retry.hidden = true;
     showResolve(false);
     const shownRun = ownRun || current;
-    renderCounts(pendingIds.length > 1 ? null : shownRun?.counts, shownRun?.evaluation);
+    renderCounts(pendingIds.length > 1 ? null : shownRun?.counts, shownRun?.evaluation, shownRun?.classification);
     if (current?.state === "running") {
       hasActiveRun = true;
       lock(true);

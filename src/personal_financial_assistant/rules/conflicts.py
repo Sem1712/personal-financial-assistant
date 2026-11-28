@@ -62,6 +62,15 @@ class ConflictResolution:
     pairs: tuple[ConflictPair, ...]
 
 
+@dataclass(frozen=True)
+class ReadOnlyConflict:
+    conflict_id: int | None
+    ai_entry: RuleReference
+    confirmed_entry: RuleReference
+    state: str
+    scope: ApprovalScope
+
+
 def application_is_approved(
     state: str, approved: ApprovalScope | None, current: ApprovalScope
 ) -> bool:
@@ -207,14 +216,12 @@ async def _conflict(
     return row, current
 
 
-async def detect_application_conflicts(
-    session: AsyncSession,
+def _validate_candidates(
     occurrence_id: int,
     evidence_revision: int,
     outcome_kind: OutcomeKind,
     candidates: Sequence[ConflictCandidate],
-) -> ConflictResolution:
-    """Create or refresh conflicting typed pairs while the caller owns both locks."""
+) -> None:
     validate_id(occurrence_id)
     validate_id(evidence_revision)
     if outcome_kind not in ("merchant", "category"):
@@ -239,6 +246,81 @@ async def detect_application_conflicts(
         validate_id(candidate.revision)
         for merchant_id in candidate.merchant_ids:
             validate_id(merchant_id)
+
+
+async def inspect_application_conflicts(
+    session: AsyncSession,
+    occurrence_id: int,
+    evidence_revision: int,
+    outcome_kind: OutcomeKind,
+    candidates: Sequence[ConflictCandidate],
+) -> tuple[ReadOnlyConflict, ...]:
+    """Inspect current unresolved pairs without creating or changing review records."""
+    _validate_candidates(occurrence_id, evidence_revision, outcome_kind, candidates)
+    conflicts: list[ReadOnlyConflict] = []
+    for ai in (item for item in candidates if item.origin is ProposalOrigin.AI):
+        for confirmed in (item for item in candidates if item.confirmed):
+            if ai.reference == confirmed.reference or ai.outcome == confirmed.outcome:
+                continue
+            current = ApprovalScope(
+                ai.reference,
+                ai.revision,
+                confirmed.reference,
+                confirmed.revision,
+                evidence_revision,
+                await _merchant_revisions(session, ai, confirmed),
+            )
+            row = await session.scalar(
+                select(ApplicationConflict).where(
+                    ApplicationConflict.occurrence_id == occurrence_id,
+                    ApplicationConflict.ai_kind == ai.reference.kind.value,
+                    _reference_column(ai.reference, ai=True),
+                    ApplicationConflict.confirmed_kind
+                    == confirmed.reference.kind.value,
+                    _reference_column(confirmed.reference, ai=False),
+                )
+            )
+            if row is None:
+                conflicts.append(
+                    ReadOnlyConflict(
+                        None, ai.reference, confirmed.reference, "pending", current
+                    )
+                )
+                continue
+            approval = await session.get(ApplicationApproval, row.id)
+            scope = (
+                _stored_scope(approval, ai.reference, confirmed.reference)
+                if approval is not None
+                else None
+            )
+            stale = (
+                row.ai_revision != ai.revision
+                or row.confirmed_revision != confirmed.revision
+                or row.evidence_revision != evidence_revision
+                or (
+                    row.state == "approved"
+                    and not application_is_approved(row.state, scope, current)
+                )
+            )
+            state = "stale" if stale else row.state
+            if not application_is_approved(state, scope, current):
+                conflicts.append(
+                    ReadOnlyConflict(
+                        row.id, ai.reference, confirmed.reference, state, current
+                    )
+                )
+    return tuple(conflicts)
+
+
+async def detect_application_conflicts(
+    session: AsyncSession,
+    occurrence_id: int,
+    evidence_revision: int,
+    outcome_kind: OutcomeKind,
+    candidates: Sequence[ConflictCandidate],
+) -> ConflictResolution:
+    """Create or refresh conflicting typed pairs while the caller owns both locks."""
+    _validate_candidates(occurrence_id, evidence_revision, outcome_kind, candidates)
     blocked: list[BlockedAIConflict] = []
     blocked_refs: set[RuleReference] = set()
     pairs: list[ConflictPair] = []

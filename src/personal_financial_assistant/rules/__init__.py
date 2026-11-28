@@ -18,7 +18,15 @@ from .categories import (
     set_merchant_default_enabled,
     set_preference_enabled,
 )
-from .evaluation import evaluate_rules, identify_merchant
+from .conflicts import ReadOnlyConflict
+from .evaluation import (
+    ProtectedCategory,
+    RuleSnapshot,
+    evaluate_rules,
+    identify_merchant,
+    snapshot_rules,
+    snapshot_rules_in_session,
+)
 from .merchants import (
     MatchingEntryRecord,
     MerchantRecord,
@@ -67,6 +75,7 @@ from .storage import (
     RulesCommitUnknown,
     RulesLockTimeout,
     RulesStorageError,
+    rules_transaction,
 )
 from .types import (
     CategoryApplied,
@@ -91,6 +100,7 @@ from .types import (
     RuleReference,
     RuleValidationError,
     StaleRuleRevision,
+    normalize_description,
     validate_correlation_id,
 )
 from .work import (
@@ -136,9 +146,12 @@ __all__ = [
     "PreferenceRecord",
     "ProposalOrigin",
     "ProposedRuleRecord",
+    "ProtectedCategory",
+    "ReadOnlyConflict",
     "RuleChangeInput",
     "RuleNotFound",
     "RuleReference",
+    "RuleSnapshot",
     "RuleValidationError",
     "RulesCommitCancelled",
     "RulesCommitUnknown",
@@ -173,6 +186,7 @@ __all__ = [
     "inspect_work",
     "list_application_conflicts",
     "list_change_suggestions",
+    "normalize_description",
     "preview_application_conflict",
     "preview_change_suggestion",
     "propose_matching_entry",
@@ -187,11 +201,14 @@ __all__ = [
     "reject_application_conflict",
     "reject_change_suggestion",
     "retry_work",
+    "rules_transaction",
     "set_matching_entry_enabled",
     "set_merchant_default_enabled",
     "set_merchant_enabled",
     "set_override",
     "set_preference_enabled",
+    "snapshot_rules",
+    "snapshot_rules_in_session",
     "summarize",
     "validate_correlation_id",
 ]

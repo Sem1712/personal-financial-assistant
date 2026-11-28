@@ -15,10 +15,11 @@ from pydantic import (
 )
 from pydantic.config import ExtraValues
 from pydantic_core import InitErrorDetails, PydanticCustomError, core_schema
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from personal_financial_assistant.infrastructure.database import coordinate_writes
 from personal_financial_assistant.infrastructure.models import (
     TransactionClassification,
     TransactionContext,
@@ -304,7 +305,8 @@ async def _rollback(session: AsyncSession) -> None:
 async def lock_occurrence(
     session: AsyncSession, occurrence_id: int
 ) -> TransactionOccurrence:
-    """Lock an occurrence in the caller's transaction; the caller sets lock timeout."""
+    """Lock an occurrence after the shared coordination lock in the caller's transaction."""
+    await coordinate_writes(session)
     occurrence = await session.scalar(
         select(TransactionOccurrence)
         .where(TransactionOccurrence.id == occurrence_id)
@@ -320,7 +322,8 @@ async def apply_enrichment_in_session(
 ) -> EnrichmentResult:
     """Apply a patch under the occurrence lock without committing the caller's transaction.
 
-    The caller owns the session, lock timeout, commit, rollback and error handling.
+    The caller owns the session, commit, rollback and error handling. Any earlier
+    locks must follow the shared write-coordination lock order.
     """
     update = EnrichmentUpdate.model_validate(update.model_dump(exclude_unset=True))
     await lock_occurrence(session, occurrence_id)
@@ -383,7 +386,6 @@ async def update_enrichment(
     update = EnrichmentUpdate.model_validate(update.model_dump(exclude_unset=True))
     async with AsyncSession(engine, expire_on_commit=False) as session:
         try:
-            await session.execute(text("SET LOCAL lock_timeout = '5s'"))
             result = await apply_enrichment_in_session(session, occurrence_id, update)
         except asyncio.CancelledError:
             await _rollback(session)

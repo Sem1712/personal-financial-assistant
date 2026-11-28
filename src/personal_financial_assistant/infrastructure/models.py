@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -673,6 +674,104 @@ class RuleEvaluationOutcome(Base):
     work: Mapped[RuleEvaluationWork] = relationship(
         back_populates="latest_result", lazy="raise"
     )
+
+
+class AIClassificationWork(Base):
+    """Durable classification work for an occurrence."""
+
+    __tablename__ = "ai_classification_work"
+    __table_args__ = (
+        CheckConstraint(
+            "(origin = 'new_import' AND import_correlation_id IS NOT NULL AND request_id IS NULL) "
+            "OR (origin = 'explicit' AND import_correlation_id IS NULL AND request_id IS NOT NULL)",
+            name="ck_ai_work_origin",
+        ),
+        CheckConstraint(
+            "state IN ('awaiting_rules', 'ready', 'running', 'completed', 'failed')",
+            name="ck_ai_work_state",
+        ),
+        CheckConstraint(
+            "last_error_code IS NULL OR last_error_code ~ '^[a-z][a-z0-9_]{0,63}$'",
+            name="ck_ai_work_error",
+        ),
+        Index(
+            "uq_ai_work_new_occurrence",
+            "occurrence_id",
+            unique=True,
+            postgresql_where=text("origin = 'new_import'"),
+        ),
+        UniqueConstraint("occurrence_id", "request_id", name="uq_ai_work_request"),
+        UniqueConstraint("id", "occurrence_id", name="uq_ai_work_id_occurrence"),
+        ForeignKeyConstraint(
+            ["current_attempt_id", "id"],
+            ["ai_classification_attempt.id", "ai_classification_attempt.work_id"],
+            name="fk_ai_work_current_attempt",
+            use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        Index("ix_ai_work_correlation", "import_correlation_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    occurrence_id: Mapped[int] = mapped_column(
+        ForeignKey("transaction_occurrence.id", ondelete="RESTRICT"), nullable=False
+    )
+    origin: Mapped[str] = mapped_column(String(10), nullable=False)
+    import_correlation_id: Mapped[UUID | None] = mapped_column(Uuid)
+    request_id: Mapped[UUID | None] = mapped_column(Uuid)
+    state: Mapped[str] = mapped_column(String(14), nullable=False)
+    current_attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    last_error_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class AIClassificationAttempt(Base):
+    """One leased decision attempt and its eventual outcome."""
+
+    __tablename__ = "ai_classification_attempt"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["work_id", "occurrence_id"],
+            ["ai_classification_work.id", "ai_classification_work.occurrence_id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "disposition IS NULL OR disposition IN ('confirmed', 'provisional', "
+            "'clarification_required', 'review_required', 'rejected', 'failed', 'not_eligible')",
+            name="ck_ai_attempt_disposition",
+        ),
+        CheckConstraint(
+            "(disposition IS NULL AND finished_at IS NULL AND outcome IS NULL) OR "
+            "(disposition IS NOT NULL AND finished_at IS NOT NULL AND outcome IS NOT NULL)",
+            name="ck_ai_attempt_terminal",
+        ),
+        CheckConstraint(
+            "confidence IS NULL OR (confidence >= 0 AND confidence <= 100 "
+            "AND scale(confidence) <= 2)",
+            name="ck_ai_attempt_confidence",
+        ),
+        CheckConstraint(
+            "outcome IS NULL OR jsonb_typeof(outcome) = 'object'",
+            name="ck_ai_attempt_outcome",
+        ),
+        UniqueConstraint("id", "work_id", name="uq_ai_attempt_id_work"),
+        Index("ix_ai_attempt_work", "work_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    work_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    occurrence_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    lease_token: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    lease_expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disposition: Mapped[str | None] = mapped_column(String(24))
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric)
+    outcome: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 occurrence_observation = Table(

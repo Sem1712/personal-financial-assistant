@@ -94,18 +94,11 @@ def _merchant_ids(row: MerchantDefault | ClassificationPreference) -> tuple[int,
     return (merchant_id,) if merchant_id is not None else ()
 
 
-async def prepare_merchant(
-    session: AsyncSession,
-    occurrence_id: int,
-    *,
-    hypothetical_approval: int | None = None,
-) -> PreparedMerchant:
-    """Resolve merchant candidates while the caller owns both required locks."""
-    evidence = await session.get(OccurrenceEvidenceRevision, occurrence_id)
-    if evidence is None:
-        evidence = OccurrenceEvidenceRevision(occurrence_id=occurrence_id, revision=1)
-        session.add(evidence)
-        await session.flush()
+async def merchant_candidates(
+    session: AsyncSession, occurrence_id: int
+) -> tuple[
+    list[str | None], tuple[MerchantMatchCandidate, ...], list[ConflictCandidate]
+]:
     observations = (
         await session.execute(
             select(TransactionObservation.operation, TransactionObservation.details)
@@ -150,6 +143,24 @@ async def prepare_merchant(
         )
         for candidate in matching
     ]
+    return fields, matching, match_conflicts
+
+
+async def prepare_merchant(
+    session: AsyncSession,
+    occurrence_id: int,
+    *,
+    hypothetical_approval: int | None = None,
+) -> PreparedMerchant:
+    """Resolve merchant candidates while the caller owns both required locks."""
+    evidence = await session.get(OccurrenceEvidenceRevision, occurrence_id)
+    if evidence is None:
+        evidence = OccurrenceEvidenceRevision(occurrence_id=occurrence_id, revision=1)
+        session.add(evidence)
+        await session.flush()
+    fields, matching, match_conflicts = await merchant_candidates(
+        session, occurrence_id
+    )
     match_resolution = await detect_application_conflicts(
         session, occurrence_id, evidence.revision, "merchant", match_conflicts
     )
@@ -169,34 +180,11 @@ async def prepare_merchant(
     )
 
 
-async def prepare_application(
-    session: AsyncSession,
-    occurrence_id: int,
-    *,
-    hypothetical_approval: int | None = None,
-) -> PreparedApplication:
-    """Evaluate all candidates; caller must hold configuration and occurrence locks.
-
-    The optional hypothetical approval removes only that pair's block from the
-    displayed decision; it does not create an approval or write a classification.
-    """
-    current = (
-        await prepare_application(session, occurrence_id)
-        if hypothetical_approval is not None
-        else None
-    )
-    prepared_merchant = await prepare_merchant(
-        session, occurrence_id, hypothetical_approval=hypothetical_approval
-    )
-    merchant = prepared_merchant.decision
-    fields = prepared_merchant.fields
-    match_conflicts = prepared_merchant.candidates
-    match_resolution = prepared_merchant.resolution
-    blocked_matches = prepared_merchant.blocked
-    merchant_id = (
-        merchant.merchant_id if isinstance(merchant, MerchantResolved) else None
-    )
-
+async def category_candidates(
+    session: AsyncSession, fields: list[str | None], merchant_id: int | None
+) -> tuple[
+    tuple[CategoryCandidate, ...], list[ConflictCandidate], tuple[CategoryRule, ...]
+]:
     defaults = (
         await session.scalars(
             select(MerchantDefault)
@@ -267,6 +255,44 @@ async def prepare_application(
         )
         for candidate in applicable
     ]
+    references = {candidate.reference for candidate in applicable}
+    return (
+        applicable,
+        category_conflicts,
+        tuple(rule for rule in rules if rule.candidate.reference in references),
+    )
+
+
+async def prepare_application(
+    session: AsyncSession,
+    occurrence_id: int,
+    *,
+    hypothetical_approval: int | None = None,
+) -> PreparedApplication:
+    """Evaluate all candidates; caller must hold configuration and occurrence locks.
+
+    The optional hypothetical approval removes only that pair's block from the
+    displayed decision; it does not create an approval or write a classification.
+    """
+    current = (
+        await prepare_application(session, occurrence_id)
+        if hypothetical_approval is not None
+        else None
+    )
+    prepared_merchant = await prepare_merchant(
+        session, occurrence_id, hypothetical_approval=hypothetical_approval
+    )
+    merchant = prepared_merchant.decision
+    fields = prepared_merchant.fields
+    match_conflicts = prepared_merchant.candidates
+    match_resolution = prepared_merchant.resolution
+    blocked_matches = prepared_merchant.blocked
+    merchant_id = (
+        merchant.merchant_id if isinstance(merchant, MerchantResolved) else None
+    )
+    applicable, category_conflicts, _ = await category_candidates(
+        session, fields, merchant_id
+    )
     category_resolution = await detect_application_conflicts(
         session,
         occurrence_id,

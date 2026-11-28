@@ -10,12 +10,22 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from personal_financial_assistant.classification import (
+    ClassificationItem,
+    ClassificationSummary,
+    DecisionProvider,
+    EvidenceSnapshot,
+    retry_classification_work,
+)
+from personal_financial_assistant.classification.lmstudio import ModelConfigurationError
 from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionBusy,
     PinnedConnectionLost,
+    coordinate_writes,
     session_scope,
 )
 from personal_financial_assistant.infrastructure.models import (
+    AIClassificationWork,
     OccurrenceEvidenceRevision,
     RuleEvaluationWork,
     SelectedAccount,
@@ -78,6 +88,14 @@ class ImportResult:
     errors: tuple[str, ...] = ()
     correlation_id: UUID | None = None
     evaluation: EvaluationSummary = field(default_factory=EvaluationSummary)
+    classification: ClassificationSummary = field(
+        default_factory=lambda: ClassificationSummary(())
+    )
+
+
+class _UnconfiguredProvider:
+    async def decide(self, evidence: EvidenceSnapshot) -> object:
+        raise ModelConfigurationError("Local model is not configured")
 
 
 def _candidate_key(account_id: int, observation: Observation) -> str:
@@ -95,6 +113,7 @@ async def ingest_xlsx(
     snapshots: Sequence[FileSnapshot] | None = None,
     worker: WorkbookWorker | None = None,
     import_correlation_id: UUID | None = None,
+    provider: DecisionProvider | None = None,
 ) -> ImportResult:
     """Reconcile a batch atomically, optionally using an owned UI worker and connection.
 
@@ -151,10 +170,12 @@ async def ingest_xlsx(
         )
     account_reference = next(iter(accounts), None)
     new_occurrence_ids: list[int] = []
+    classification_work_ids: dict[int, UUID] = {}
     async with session_scope(engine) as session:
         locked = await session.scalar(select(func.pg_try_advisory_xact_lock(7718257)))
         if not locked:
             raise ImportInProgress("another import is in progress")
+        await coordinate_writes(session)
         existing_account = await session.scalar(select(SelectedAccount))
         if (
             account_reference is not None
@@ -279,6 +300,17 @@ async def ingest_xlsx(
                         state="pending",
                     )
                 )
+                work_id = uuid4()
+                classification_work_ids[occurrence.id] = work_id
+                session.add(
+                    AIClassificationWork(
+                        id=work_id,
+                        occurrence_id=occurrence.id,
+                        origin="new_import",
+                        import_correlation_id=correlation_id,
+                        state="awaiting_rules",
+                    )
+                )
                 if record_id is not None:
                     await session.execute(
                         insert(occurrence_observation).values(
@@ -356,6 +388,32 @@ async def ingest_xlsx(
             )
         else:
             evaluation_items.extend(batch.items)
+    classification_items: list[ClassificationItem] = []
+    decision_provider = provider if provider is not None else _UnconfiguredProvider()
+    for evaluation_item in evaluation_items:
+        occurrence_id = evaluation_item.occurrence_id
+        work_id = classification_work_ids[occurrence_id]
+        if evaluation_item.status not in ("completed", "already_completed"):
+            status = "unknown" if evaluation_item.status == "unknown" else "pending"
+            classification_items.append(
+                ClassificationItem(occurrence_id, status, work_id)
+            )
+            continue
+        try:
+            batch = await retry_classification_work(
+                engine, [work_id], decision_provider
+            )
+        except (
+            RulesStorageError,
+            RulesCommitUnknown,
+            PinnedConnectionBusy,
+            PinnedConnectionLost,
+        ):
+            classification_items.append(
+                ClassificationItem(occurrence_id, "unknown", work_id)
+            )
+        else:
+            classification_items.extend(batch.items)
     return ImportResult(
         files_seen=len(snapshots),
         files_processed=len(seen_sources),
@@ -367,4 +425,5 @@ async def ingest_xlsx(
         unresolved_observations=unresolved or 0,
         correlation_id=correlation_id,
         evaluation=summarize(evaluation_items),
+        classification=ClassificationSummary(tuple(classification_items)),
     )

@@ -8,7 +8,12 @@ from asyncpg import CannotConnectNowError, InvalidPasswordError
 from sqlalchemy.exc import SQLAlchemyError
 
 from personal_financial_assistant import cli
+from personal_financial_assistant.classification import (
+    ClassificationItem,
+    ClassificationSummary,
+)
 from personal_financial_assistant.cli import run
+from personal_financial_assistant.infrastructure.settings import Settings
 from personal_financial_assistant.ingestion.service import ImportResult
 from personal_financial_assistant.rules.work import EvaluationSummary
 from tests.fixtures.intesa_xlsx import HEADINGS, workbook
@@ -20,6 +25,47 @@ async def test_empty_folder_is_explicit_noop(
 ) -> None:
     assert await run(["ingest-xlsx", "--input-dir", str(tmp_path)]) == 0
     assert "No eligible XLSX" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_classification_summary_does_not_expose_occurrence_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "input.xlsx").write_bytes(workbook([HEADINGS]))
+    result = ImportResult(
+        1,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        classification=ClassificationSummary((ClassificationItem(71321, "failed"),)),
+    )
+
+    @asynccontextmanager
+    async def engine_scope(_settings: object) -> AsyncGenerator[object]:
+        yield object()
+
+    monkeypatch.setattr(
+        cli,
+        "load_settings",
+        AsyncMock(
+            return_value=Settings.model_validate(
+                {
+                    "database_url": "postgresql+asyncpg://localhost/test",
+                    "lmstudio_model": None,
+                }
+            )
+        ),
+    )
+    monkeypatch.setattr(cli, "engine_scope", engine_scope)
+    monkeypatch.setattr(cli, "ingest_xlsx", AsyncMock(return_value=result))
+    assert await run(["ingest-xlsx", "--input-dir", str(tmp_path)]) == 0
+    output = capsys.readouterr()
+    assert "Classification: failed: 1" in output.out
+    assert "71321" not in output.out + output.err
 
 
 @pytest.mark.asyncio
@@ -45,7 +91,18 @@ async def test_completed_import_warns_about_incomplete_evaluation(
     async def engine_scope(_settings: object) -> AsyncGenerator[object]:
         yield object()
 
-    monkeypatch.setattr(cli, "load_settings", AsyncMock(return_value=object()))
+    monkeypatch.setattr(
+        cli,
+        "load_settings",
+        AsyncMock(
+            return_value=Settings.model_validate(
+                {
+                    "database_url": "postgresql+asyncpg://localhost/test",
+                    "lmstudio_model": None,
+                }
+            )
+        ),
+    )
     monkeypatch.setattr(cli, "engine_scope", engine_scope)
     monkeypatch.setattr(cli, "ingest_xlsx", AsyncMock(return_value=result))
     assert await run(["ingest-xlsx", "--input-dir", str(tmp_path)]) == 0

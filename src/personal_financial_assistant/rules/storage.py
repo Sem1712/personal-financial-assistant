@@ -4,13 +4,14 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionBusy,
     PinnedConnectionLost,
+    coordinate_writes,
 )
 from personal_financial_assistant.infrastructure.models import RulesConfiguration
 from personal_financial_assistant.transactions import lock_occurrence
@@ -19,7 +20,7 @@ from .types import RuleValidationError, validate_id
 
 
 class RulesStorageError(Exception):
-    """The rule transaction could not complete or be rolled back."""
+    """The rule transaction could not complete and was rolled back."""
 
 
 class RulesLockTimeout(RulesStorageError):
@@ -28,6 +29,10 @@ class RulesLockTimeout(RulesStorageError):
 
 class RulesCommitUnknown(Exception):
     """The commit may have succeeded; read current state before retrying."""
+
+
+class RulesRollbackUnknown(RulesCommitUnknown):
+    """Rollback could not be confirmed; inspect current state before retrying."""
 
 
 class RulesCommitCancelled(asyncio.CancelledError):
@@ -52,7 +57,9 @@ async def _rollback(session: AsyncSession) -> None:
     try:
         await session.rollback()
     except SQLAlchemyError, OSError:
-        raise RulesStorageError("Could not roll back rule transaction") from None
+        raise RulesRollbackUnknown(
+            "Rollback outcome unknown; read current state before retrying"
+        ) from None
 
 
 @asynccontextmanager
@@ -76,7 +83,7 @@ async def _transaction(
     async with AsyncSession(bind, expire_on_commit=False) as session:
         ready_to_commit = False
         try:
-            await session.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await coordinate_writes(session)
             if lock_configuration:
                 configuration = await session.scalar(
                     select(RulesConfiguration)
