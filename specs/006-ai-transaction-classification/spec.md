@@ -10,6 +10,16 @@
 
 ## Clarifications
 
+### Session 2026-11-29
+
+- The initial implementation wraps a generic text-generating chat model using
+  LangChain `init_chat_model`; LM Studio is deployment configuration rather than
+  a provider-specific implementation.
+- Model settings use generic names without legacy aliases. Trusted configuration
+  owners are responsible for keeping financial data local; loopback enforcement
+  is no longer required, but external providers remain unauthorized without
+  constitutional review.
+
 ### Session 2026-11-28
 
 - Q: How should the service determine which confidence scores qualify for automatic, provisional, or clarification handling? → A: Use fixed thresholds: at least 90% automatic, 70% to below 90% provisional, and below 70% clarification.
@@ -126,7 +136,7 @@ The application can obtain classification decisions through a stable capability 
 - **FR-012**: For each attempt, the system MUST provide an inspectable occurrence-specific outcome: confirmed, provisional, clarification required, review required, rejected, failed, or unknown. The outcome MUST include a valid proposal with its reasoning and confidence when present, or a valid clarification-only response when present, and the reason and relevant evidence for any clarification, review or rejection. Reported outcomes MUST distinguish saved classification from a proposal.
 - **FR-013**: Decision-service unavailability, timeout, invalid responses and persistence errors MUST be reported explicitly for each affected occurrence without claiming success. The system MUST allow an explicit retry after a confirmed failure; when a commit outcome is unknown it MUST report uncertainty and require a current-state check before retrying. Classification dimensions and explanation MUST be saved together or not at all when rollback is confirmed.
 - **FR-014**: Processing a new occurrence MUST NOT undo a successful import if AI classification fails. Reprocessing an occurrence MUST NOT duplicate an outcome for the same attempt, change source observations, or transfer classification to a distinct or ambiguously matched occurrence.
-- **FR-015**: The decision capability MUST have a provider-independent contract so a substitute provider can supply decisions without changing domain validation, confidence handling or review behavior. The initial provider MUST use the local LM Studio OpenAI-compatible service. Trusted application code MAY inject a provider and is responsible for verifying its compliance; arbitrary injected code is not sandboxed by this interface. Future providers require separate constitutional review and MUST NOT send financial data outside the local system without an approved constitutional change or exception.
+- **FR-015**: The decision capability MUST have a provider-independent contract so a substitute provider can supply decisions without changing domain validation, confidence handling or review behavior. The initial implementation MUST wrap a text-generating chat model initialized with LangChain `init_chat_model`; local LM Studio is configured through generic model parameters, not implemented as a distinct provider. Trusted application code MAY inject a provider and is responsible for verifying its compliance; arbitrary injected code is not sandboxed by this interface. Future providers require separate constitutional review and MUST NOT send financial data outside the local system without an approved constitutional change or exception.
 - **FR-016**: Bank data, relevant history, user annotations and financial prompts MUST remain local. Errors and logs MUST NOT expose raw financial payloads, notes, prompts or credentials.
 - **FR-017**: Clarification and review outcomes MUST be inspectable through service-level capabilities; user-facing notifications and controls are deferred. This feature MUST NOT silently apply an answer or approval; after an explicit user-directed correction or rule decision, a consumer MAY request a fresh evaluation under existing rules.
 
@@ -158,4 +168,4 @@ The application can obtain classification decisions through a stable capability 
 - Relevant history and context selection are intentionally bounded to the criteria in FR-004. No external data source or financial calculations are needed.
 - Review and clarification are service-level records and outcomes; dedicated user interface controls, conversational follow-up, automatic creation of merchant rules, retroactive bulk reclassification, analytics and purchase guidance are outside scope.
 - Existing or newly supplied user corrections and rule decisions use existing capabilities; this feature does not itself approve or resolve a conflict. Retry is explicit except for initial evaluation of newly imported occurrences.
-- The initial provider is local LM Studio using its OpenAI-compatible interface as explicitly requested. Any future external provider, including OpenAI, is contingent on the constitution's provider review and local-data restrictions, not authorized by this specification alone.
+- The initial deployment configures local LM Studio through its OpenAI-compatible interface. Trusted configuration owners must ensure the endpoint is local; configuration alone does not enforce locality. Any future external provider, including OpenAI, is contingent on the constitution's provider review and local-data restrictions, not authorized by this specification alone.

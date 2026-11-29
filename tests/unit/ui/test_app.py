@@ -58,9 +58,7 @@ async def test_invalid_model_settings_do_not_disable_ui_storage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PFA_DATABASE_URL", "postgresql+asyncpg://localhost/test")
-    monkeypatch.setenv(
-        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
-    )
+    monkeypatch.setenv("PFA_MODEL_BASE_URL", "http://user:secret@localhost:1234/v1")
     engine = AsyncMock(spec=AsyncEngine)
     monkeypatch.setattr(ui_app, "create_engine", Mock(return_value=engine))
     app = ui_app.create_app()

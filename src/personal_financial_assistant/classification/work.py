@@ -16,6 +16,8 @@ from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionLost,
 )
 from personal_financial_assistant.infrastructure.model_client import (
+    ModelConfigurationError,
+    ModelResponseError,
     ModelTimeoutError,
     ModelTransportError,
 )
@@ -36,7 +38,6 @@ from personal_financial_assistant.rules import (
 from personal_financial_assistant.transactions import OccurrenceNotFound
 
 from .conflicts import detect_conflicts
-from .lmstudio import ModelConfigurationError, ModelResponseError
 from .service import (
     ClassificationLeaseLost,
     ClassificationStorageError,
@@ -431,8 +432,9 @@ async def _run_claim(
                     if error.code
                     in {
                         "provider_not_configured",
-                        "provider_invalid_lmstudio_url",
-                        "provider_invalid_lmstudio_model",
+                        "provider_invalid_model_url",
+                        "provider_invalid_model_name",
+                        "provider_invalid_model_provider",
                         "provider_invalid_configuration",
                     }
                     else "provider_invalid_configuration"

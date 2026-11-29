@@ -16,7 +16,9 @@ from sqlalchemy.orm import aliased
 from personal_financial_assistant.classification import (
     inspect_classification_work,
 )
-from personal_financial_assistant.classification.lmstudio import local_decision_provider
+from personal_financial_assistant.classification.text_model import (
+    configured_decision_provider,
+)
 from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionBusy,
     PinnedConnectionLost,
@@ -392,7 +394,7 @@ class ImportCoordinator:
                 async with AsyncExitStack() as stack:
                     provider = (
                         await stack.enter_async_context(
-                            local_decision_provider(self._settings)
+                            configured_decision_provider(self._settings)
                         )
                         if self._settings is not None
                         else None

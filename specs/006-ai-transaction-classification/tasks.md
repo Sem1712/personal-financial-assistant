@@ -220,3 +220,21 @@ Write T037 transport tests, T038 adapter tests and T039 provider equivalence tes
 
 - [ ] T060 Run the full uv-managed Ruff lint and format, strict Pyright, and pytest gates on the current implementation, including the T057 and T058 changes, and report any failures or skips per T048 (partial).
 - [ ] T061 Complete the existing T047/T056/T059 human outcome exercise with at least five representative participants and report anonymized aggregate results as described in `specs/006-ai-transaction-classification/quickstart.md`; at least four participants must distinguish all four outcome types per SC-005, T047, T056 and T059 (missing).
+
+## Phase 11: Generic text-model provider
+
+The earlier completed tasks describe the original implementation and remain historical.
+This phase supersedes their service-specific adapter, configuration and loopback validation.
+
+- [X] T062 Update the specification, design and contract for a generic LangChain text-model decision provider and trusted local configuration.
+- [X] T063 Replace the service-specific adapter with an async chat-model wrapper initialized via `init_chat_model`, preserving validation, bounded resources and sanitized failures.
+- [X] T064 Rename configuration without aliases, update CLI and UI wiring, and document local setup and migration.
+- [X] T065 Add controlled unit and integration tests and run applicable uv quality gates; report unavailable prerequisites and the outstanding human acceptance exercise.
+
+Verification: the full suite passed 807 tests before the final initialization
+cleanup change; afterward, 29 focused unit tests and 18 PostgreSQL provider/import
+integration tests passed. Ruff formatting and strict Pyright passed. Full Ruff
+lint still reports the pre-existing import-order error in
+`tests/integration/test_merchant_rules_concurrency.py`. The human exercise in
+T047/T056/T059/T061 remains unperformed, and T060 remains open because the
+full lint gate has not passed.

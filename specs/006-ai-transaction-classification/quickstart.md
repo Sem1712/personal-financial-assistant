@@ -6,7 +6,7 @@ Use synthetic transactions only. See the [service contract](./contracts/classifi
 
 - Python 3.15+, uv and the project's locked dependencies.
 - A working Docker daemon for PostgreSQL testcontainers. A missing daemon is a failed prerequisite, not a passing integration check.
-- Ordinary tests use controlled provider responses and do not require LM Studio or live financial data. Configure a literal loopback endpoint and local model only for a separately identified opt-in smoke test.
+- Ordinary tests use controlled provider responses and do not require LM Studio or live financial data. Configure a trusted local endpoint and model only for a separately identified opt-in smoke test.
 
 ## Focused validation
 
@@ -24,7 +24,7 @@ Verify:
 3. At least 20 conflicts cover unresolved deterministic rules, protected rules, overrides, populated dimensions and AI-identified cited contradictions, including an unresolved conflict on a fully classified occurrence. Different bank categories alone do not require review. A valid clarification-only response requests missing information without fabricated classifications or confidence; historical user annotations are not sent.
 4. New imports enqueue work once; repeated imports and pending-to-booked reconciliation do not enqueue again. Test deterministic retry, unavailable/timeout provider, cancellation, interrupted work, explicit retry, stale lease and unknown commit while preserving the committed import.
 5. Change target annotation or target/historical classification, source evidence, matching rules, selected history membership and overrides during an in-flight decision; verify stale output cannot commit. Exercise lock ordering and concurrent new historical occurrences without holding locks during provider I/O.
-6. A controlled-response integration test exercises the actual LM Studio adapter through the classification boundary, including request shape, valid/invalid envelopes and sanitized failures. Provider tests cover timeout, cancellation, local-only URL restrictions and disabled redirects/proxies. A live model smoke test is optional and cannot determine the ordinary suite's reliability.
+6. A controlled-response integration test exercises the generic chat-model adapter through the classification boundary, including request shape, valid/invalid responses and sanitized failures. Provider tests cover timeout, cancellation, configuration validation and disabled redirects/proxies. Configuration owners must ensure locality. A live model smoke test is optional and cannot determine the ordinary suite's reliability.
 7. Test migration from an empty PostgreSQL database and a populated `0008` database containing representative imports, classifications, rules and pending work; verify preserved data and guarded downgrade.
 
 Run the full required quality gates:

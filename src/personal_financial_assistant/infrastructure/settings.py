@@ -30,7 +30,13 @@ class DatabaseSettings(BaseSettings):
             try:
                 return inner(value)
             except ValidationError as error:
-                safe_fields = {"database_url", "lmstudio_url", "lmstudio_model"}
+                safe_fields = {
+                    "database_url",
+                    "model_base_url",
+                    "model_name",
+                    "model_provider",
+                    "model_api_key",
+                }
                 errors: list[InitErrorDetails] = [
                     {
                         "type": PydanticCustomError(
@@ -76,12 +82,16 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(DatabaseSettings):
-    lmstudio_url: str = "http://127.0.0.1:1234/v1/chat/completions"
-    lmstudio_model: str | None = None
+    model_base_url: str | None = None
+    model_name: str | None = None
+    model_provider: str | None = None
+    model_api_key: SecretStr = SecretStr("local")
 
-    @field_validator("lmstudio_url")
+    @field_validator("model_base_url")
     @classmethod
-    def validate_lmstudio_url(cls, value: str) -> str:
+    def validate_model_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if any(ord(char) <= 32 or ord(char) == 127 for char in value) or any(
             char in value for char in "?#\\%"
         ):
@@ -90,26 +100,23 @@ class Settings(DatabaseSettings):
             url = urlsplit(value)
             host = url.hostname
             port = url.port
-            local = host is not None and ip_address(host).is_loopback
         except ValueError:
-            raise ValueError("Invalid local model URL") from None
+            raise ValueError("Invalid model URL") from None
         if (
-            url.scheme != "http"
-            or not local
-            or port is None
+            url.scheme not in {"http", "https"}
+            or host is None
             or port == 0
             or url.username is not None
             or url.password is not None
-            or url.path != "/v1/chat/completions"
         ):
-            raise ValueError("Invalid local model URL")
+            raise ValueError("Invalid model URL")
         return value
 
-    @field_validator("lmstudio_model")
+    @field_validator("model_name", "model_provider")
     @classmethod
-    def validate_lmstudio_model(cls, value: str | None) -> str | None:
+    def validate_model_name(cls, value: str | None) -> str | None:
         if value is not None and (not value.strip() or "\x00" in value):
-            raise ValueError("Invalid local model name")
+            raise ValueError("Invalid model setting")
         return value
 
 

@@ -6,18 +6,17 @@
 - **Rationale**: `transactions/enrichment.py` already validates independent dimensions, provenance, confidence strings and safe errors; `rules/evaluation.py` currently combines evaluation with category mutation. Merchant matching and category rule state belong to rules, not model transport.
 - **Alternatives considered**: Implement AI in ingestion or the rule engine; rejected because it couples independent responsibilities. Call existing `evaluate_rules` for history; rejected because it changes categories.
 
-## Decision provider and local transport
+## Decision provider and transport
 
-- **Decision**: Define a typed async provider contract returning untrusted structured decisions, with a shared domain-neutral HTTP transport and an LM Studio adapter using its OpenAI-compatible chat-completions endpoint. Promote the existing development `httpx` dependency to runtime, manage an async client explicitly, and use controlled mock transport in ordinary tests.
-- **Rationale**: No existing model client is present; a provider seam allows replacement without changing domain validation. `httpx.AsyncClient` supplies async I/O and controlled transport tests. The adapter parses the provider envelope; the classification service validates the actual decision.
-- **Alternatives considered**: Call LM Studio from transaction code or use synchronous network requests; rejected for coupling and event-loop blocking. A general multi-provider framework is unnecessary for the current requirement.
+- **Decision**: Define a typed async provider contract returning untrusted structured decisions. Wrap a text-generating LangChain chat model initialized using `init_chat_model`; the configured OpenAI-compatible local endpoint is not a separate adapter. Use a lifecycle-owned `httpx.AsyncClient` for transport controls and controlled tests.
+- **Rationale**: The decision seam allows future non-chat decision providers without changing domain validation. LangChain supplies a shared chat model interface; the classification service validates the actual decision.
+- **Alternatives considered**: A service-specific provider or synchronous calls; rejected for coupling and event-loop blocking.
 
 ## Locality, cancellation and resource limits
 
-- **Decision**: Configure the initial endpoint and model externally, permitting only literal loopback IP hosts, an expected HTTP scheme/path and no credentials, query, fragment, redirects or environment proxy routing. Set explicit connection/read/write/pool and overall deadlines; bound concurrent calls to one by default. Propagate cancellation and close owned resources.
-- **Rationale**: Local financial payloads must not leave the host; redirect, proxy and DNS behavior could otherwise bypass a superficial localhost check. Explicit limits prevent a stalled local model from indefinitely consuming a request or holding shared resources.
-- **Alternatives considered**: Accept arbitrary provider URLs, follow redirects, trust proxy environment variables or perform implicit automatic retries; rejected for privacy, reliability or recovery semantics.
-- **Trust boundary**: Trusted application code may inject another provider and must verify its local-data compliance and obtain any required constitutional review. The in-process provider interface cannot sandbox arbitrary code; the initial LM Studio adapter itself enforces loopback-only transport.
+- **Decision**: Require an explicitly configured endpoint and model, without a cloud default, and entrust locality to the configuration owner. Disable redirects, environment proxies, external tracing and automatic retries. Set finite deadlines and bound concurrency; propagate cancellation and close owned resources.
+- **Rationale**: The user chose trusted configuration rather than loopback enforcement. Explicit limits prevent stalled model calls and accidental proxying; configuration owners must ensure the endpoint and any other configured model components keep financial payloads local.
+- **Trust boundary**: Neither trusted configuration nor the in-process provider interface proves locality or sandboxes arbitrary code. Other providers require constitutional review; the constitution still prohibits external financial-data transfer without an approved exception.
 
 ## Import orchestration and recovery
 

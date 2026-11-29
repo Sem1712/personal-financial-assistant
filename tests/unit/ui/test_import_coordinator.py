@@ -130,14 +130,14 @@ async def test_ui_owns_configured_provider_for_import(
         called.set()
         return ImportResult(1, 1, 0, 0, 0, 0, 0, 0)
 
-    monkeypatch.setattr(module, "local_decision_provider", local_provider)
+    monkeypatch.setattr(module, "configured_decision_provider", local_provider)
     monkeypatch.setattr(module, "WorkbookWorker", ReapedWorker)
     monkeypatch.setattr(module, "ingest_xlsx", ingest)
     monkeypatch.setattr(ImportCoordinator, "_watch_lock", quiet_monitor)
     settings = Settings.model_validate(
         {
             "database_url": "postgresql+asyncpg://user:password@localhost/db",
-            "lmstudio_model": "synthetic",
+            "model_name": "synthetic",
         }
     )
     coordinator = ImportCoordinator(engine, settings=settings)

@@ -74,10 +74,8 @@ async def test_invalid_model_configuration_does_not_block_database_settings(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PFA_DATABASE_URL", "postgresql+asyncpg://localhost/db")
-    monkeypatch.setenv(
-        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
-    )
+    monkeypatch.setenv("PFA_MODEL_BASE_URL", "http://user:secret@localhost:1234/v1")
     database = await load_database_settings()
     assert database.database_url.get_secret_value().endswith("/db")
-    with pytest.raises(SettingsError, match="lmstudio_url"):
+    with pytest.raises(SettingsError, match="model_base_url"):
         await load_settings()

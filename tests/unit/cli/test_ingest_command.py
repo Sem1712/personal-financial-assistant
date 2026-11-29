@@ -55,7 +55,7 @@ async def test_classification_summary_does_not_expose_occurrence_data(
             return_value=Settings.model_validate(
                 {
                     "database_url": "postgresql+asyncpg://localhost/test",
-                    "lmstudio_model": None,
+                    "model_name": None,
                 }
             )
         ),
@@ -98,7 +98,7 @@ async def test_completed_import_warns_about_incomplete_evaluation(
             return_value=Settings.model_validate(
                 {
                     "database_url": "postgresql+asyncpg://localhost/test",
-                    "lmstudio_model": None,
+                    "model_name": None,
                 }
             )
         ),

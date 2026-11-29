@@ -17,12 +17,14 @@ from personal_financial_assistant.classification import (
     EvidenceSnapshot,
     retry_classification_work,
 )
-from personal_financial_assistant.classification.lmstudio import ModelConfigurationError
 from personal_financial_assistant.infrastructure.database import (
     PinnedConnectionBusy,
     PinnedConnectionLost,
     coordinate_writes,
     session_scope,
+)
+from personal_financial_assistant.infrastructure.model_client import (
+    ModelConfigurationError,
 )
 from personal_financial_assistant.infrastructure.models import (
     AIClassificationWork,
@@ -95,7 +97,7 @@ class ImportResult:
 
 class _UnconfiguredProvider:
     async def decide(self, evidence: EvidenceSnapshot) -> object:
-        raise ModelConfigurationError("Local model is not configured")
+        raise ModelConfigurationError("Model is not configured")
 
 
 def _candidate_key(account_id: int, observation: Observation) -> str:

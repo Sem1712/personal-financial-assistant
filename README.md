@@ -97,10 +97,17 @@ warning without undoing the import.
 
 ### Local AI classification
 
-Load a model in LM Studio, start its local server, and set `PFA_LMSTUDIO_MODEL` in
-`.env` or the environment. `PFA_LMSTUDIO_URL` defaults to
-`http://127.0.0.1:1234/v1/chat/completions` and accepts only literal loopback HTTP
-addresses with an explicit port. Imports first commit, then evaluate rules and classify
+Load a model in LM Studio and start its local server. Configure `PFA_MODEL_PROVIDER=openai`,
+`PFA_MODEL_BASE_URL=http://127.0.0.1:1234/v1`, and `PFA_MODEL_NAME` in `.env` or the
+environment. The base URL is the API base, not the chat-completions path. These settings
+are trusted: the application does not enforce that the endpoint is local. Ensure the
+configured service keeps all financial data and prompts on this machine; external
+providers require constitutional review and approval. The optional `PFA_MODEL_API_KEY`
+is secret and defaults to `local` for local servers that require a placeholder.
+Model responses must use identity encoding and are limited to 1 MiB.
+
+Existing installations must replace `PFA_LMSTUDIO_MODEL` and `PFA_LMSTUDIO_URL` with
+the generic settings above; the old names are no longer read. Imports first commit, then evaluate rules and classify
 new occurrences sequentially; model calls can delay the import result. If no model is
 configured or the service fails, the import still succeeds and classification work
 reports a retryable failure. Invalid model configuration is recorded for each affected
@@ -244,8 +251,8 @@ the source observations retain their reported statuses. These records describe t
 exports, not a live bank balance.
 
 The database and integration tests require Docker with a running daemon.
-Local AI classification requires LM Studio with a model loaded and its local API server
-running; ordinary tests use controlled responses.
+The documented initial AI configuration uses LM Studio with a model loaded and its local
+API server running; ordinary tests use controlled responses.
 
 ## Development commands
 

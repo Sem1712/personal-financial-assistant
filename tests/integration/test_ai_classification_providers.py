@@ -12,11 +12,13 @@ from personal_financial_assistant.classification import (
     EvidenceSnapshot,
     classify_selected,
 )
-from personal_financial_assistant.classification.lmstudio import (
-    LMStudioProvider,
+from personal_financial_assistant.classification.text_model import (
+    TextModelDecisionProvider,
+)
+from personal_financial_assistant.infrastructure.model_client import (
+    ChatModelClient,
     ModelConfigurationError,
 )
-from personal_financial_assistant.infrastructure.model_client import LocalModelClient
 from personal_financial_assistant.infrastructure.settings import Settings
 
 
@@ -39,20 +41,36 @@ async def test_real_adapter_through_classification(
         requests.append(request)
         if mode == "unavailable":
             return httpx.Response(503, text="private response")
-        if mode == "invalid":
-            return httpx.Response(200, text="private malformed response")
         decision = {
             "kind": "clarification_only",
             "reason": "Insufficient evidence",
             "clarification_needed": "What was purchased?",
         }
+        content = (
+            "private malformed response" if mode == "invalid" else json.dumps(decision)
+        )
         return httpx.Response(
-            200, json={"choices": [{"message": {"content": json.dumps(decision)}}]}
+            200,
+            json={
+                "id": "synthetic",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "synthetic",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": content},
+                    }
+                ],
+            },
         )
 
     settings = Settings(
         database_url=SecretStr("postgresql+asyncpg://user:password@localhost/db"),
-        lmstudio_model="synthetic",
+        model_name="synthetic",
+        model_provider="openai",
+        model_base_url="http://127.0.0.1:1234/v1",
     )
     try:
         async with engine.begin() as connection:
@@ -68,11 +86,11 @@ async def test_real_adapter_through_classification(
                     "VALUES (1, 1, '2025-01-01', -100, 'EUR', 'booked', 'confirmed')"
                 )
             )
-        async with LocalModelClient(
+        async with ChatModelClient(
             settings, transport=httpx.MockTransport(handle)
         ) as client:
             summary = await classify_selected(
-                engine, [1], uuid4(), LMStudioProvider(client, model="synthetic")
+                engine, [1], uuid4(), TextModelDecisionProvider(client)
             )
         item = summary.items[0]
         assert item.status == status
@@ -80,7 +98,6 @@ async def test_real_adapter_through_classification(
         assert "private" not in repr(item)
         body = json.loads(requests[0].content)
         assert body["model"] == "synthetic"
-        assert body["response_format"] == {"type": "json_object"}
         assert "occurrence:1" in body["messages"][1]["content"]
     finally:
         await engine.dispose()

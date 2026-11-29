@@ -10,7 +10,9 @@ from personal_financial_assistant.classification import (
     inspect_classification_work,
     retry_classification_work,
 )
-from personal_financial_assistant.classification.lmstudio import local_decision_provider
+from personal_financial_assistant.classification.text_model import (
+    configured_decision_provider,
+)
 from personal_financial_assistant.infrastructure.settings import load_database_settings
 from personal_financial_assistant.ingestion.service import ingest_xlsx
 from personal_financial_assistant.rules import (
@@ -116,11 +118,11 @@ async def test_unconfigured_provider_preserves_import_and_allows_explicit_retry(
     ("field", "value", "code"),
     [
         (
-            "PFA_LMSTUDIO_URL",
-            "http://remote.example:1234/v1/chat/completions",
-            "provider_invalid_lmstudio_url",
+            "PFA_MODEL_BASE_URL",
+            "http://user:secret@localhost:1234/v1",
+            "provider_invalid_model_url",
         ),
-        ("PFA_LMSTUDIO_MODEL", " ", "provider_invalid_lmstudio_model"),
+        ("PFA_MODEL_NAME", " ", "provider_invalid_model_name"),
     ],
 )
 async def test_invalid_model_configuration_preserves_import(
@@ -133,7 +135,7 @@ async def test_invalid_model_configuration_preserves_import(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PFA_DATABASE_URL", migrated_url)
-    monkeypatch.setenv("PFA_LMSTUDIO_MODEL", "synthetic")
+    monkeypatch.setenv("PFA_MODEL_NAME", "synthetic")
     monkeypatch.setenv(field, value)
     rows = [
         ["01/01/2022", "shop", "", "TEST", "CONTABILIZZATO", "", "EUR", -5],
@@ -143,7 +145,7 @@ async def test_invalid_model_configuration_preserves_import(
     engine = create_async_engine(migrated_url)
     try:
         settings = await load_database_settings()
-        async with local_decision_provider(settings) as provider:
+        async with configured_decision_provider(settings) as provider:
             result = await ingest_xlsx(tmp_path, engine, provider=provider)
         assert result.transactions_added == 2
         assert [item.status for item in result.classification.items] == [

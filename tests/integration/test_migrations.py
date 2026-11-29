@@ -42,9 +42,7 @@ def test_upgrade_ignores_invalid_model_configuration(
     postgres_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PFA_DATABASE_URL", postgres_url)
-    monkeypatch.setenv(
-        "PFA_LMSTUDIO_URL", "http://remote.example:1234/v1/chat/completions"
-    )
+    monkeypatch.setenv("PFA_MODEL_BASE_URL", "http://user:secret@localhost:1234/v1")
     command.upgrade(Config("alembic.ini"), "head")
     assert (
         asyncio.run(execute(postgres_url, "SELECT version_num FROM alembic_version"))

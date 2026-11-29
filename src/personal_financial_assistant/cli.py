@@ -12,7 +12,9 @@ from asyncpg import InterfaceError, PostgresError
 from pydantic import BaseModel, ValidationError, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
-from personal_financial_assistant.classification.lmstudio import local_decision_provider
+from personal_financial_assistant.classification.text_model import (
+    configured_decision_provider,
+)
 from personal_financial_assistant.infrastructure.database import engine_scope
 from personal_financial_assistant.infrastructure.settings import (
     SettingsError,
@@ -101,7 +103,7 @@ async def run(arguments: Sequence[str]) -> int:
         settings = await load_settings()
         async with (
             engine_scope(settings) as engine,
-            local_decision_provider(settings) as provider,
+            configured_decision_provider(settings) as provider,
         ):
             result = await ingest_xlsx(
                 params.input_dir, engine, snapshots=snapshots, provider=provider
