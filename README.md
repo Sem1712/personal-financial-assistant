@@ -263,7 +263,11 @@ uv run --locked pyright
 uv run --locked pytest
 ```
 
-Database integration tests use testcontainers and require access to Docker.
+Database integration tests require access to Docker. Each pytest process shares one
+PostgreSQL testcontainer, with a fresh database per test. Migration and schema tests
+start with an empty database; other tests use a fresh copy of the migrated schema and
+its seed data. Separate pytest processes or workers each start their own container.
+The standalone synthetic enrichment demo uses its own disposable container.
 For this UI modernization only, the maintainer approved playground checks and their
 own usability approval instead of required browser suites, formal acceptance matrices,
 or participant studies. Required non-browser tests run with:
